@@ -1,0 +1,50 @@
+// generated from rosidl_adapter/resource/action.idl.em
+// with input from soil_sampler_interfaces/action/RunExperiment.action
+// generated code does not contain a copyright notice
+
+#include "soil_sampler_interfaces/msg/ExperimentSample.idl"
+#include "soil_sampler_interfaces/msg/SkippedLocation.idl"
+
+module soil_sampler_interfaces {
+  module action {
+    struct RunExperiment_Goal {
+      int32 number_of_samples;
+
+      float distance_between_samples;
+
+      float drive_speed;
+
+      float target_depth;
+
+      float dwell_time;
+
+      boolean double_row;
+
+      @default (value=50.0)
+      float force_threshold;
+
+      @default (value=11000.0)
+      float rate_threshold;
+    };
+    struct RunExperiment_Result {
+      sequence<soil_sampler_interfaces::msg::ExperimentSample> samples;
+
+      sequence<soil_sampler_interfaces::msg::SkippedLocation> skipped_locations;
+
+      string bag_path;
+
+      string message;
+
+      boolean success;
+    };
+    struct RunExperiment_Feedback {
+      int32 current_sample;
+
+      int32 total_samples;
+
+      string current_state;
+
+      float distance_travelled;
+    };
+  };
+};

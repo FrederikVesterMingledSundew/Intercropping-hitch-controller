@@ -1,0 +1,22 @@
+// generated from rosidl_adapter/resource/msg.idl.em
+// with input from soil_sampler_interfaces/msg/Teros12Data.msg
+// generated code does not contain a copyright notice
+
+
+module soil_sampler_interfaces {
+  module msg {
+    struct Teros12Data {
+      float volumetric_water_content_mean;
+
+      float volumetric_water_content_stddev;
+
+      float temperature_mean;
+
+      float temperature_stddev;
+
+      float electrical_conductivity_mean;
+
+      float electrical_conductivity_stddev;
+    };
+  };
+};
