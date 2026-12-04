@@ -9,7 +9,7 @@ include("${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
 
 project(hitch_controller_pico C CXX ASM)
 
-set(CMAKE_C_STANDARD 11)
+#set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 
 pico_sdk_init()
@@ -24,7 +24,7 @@ link_directories(
 
 add_executable(hitch_controller_pico
     src/main.cpp
-    src/actuator.c
+    src/actuator.cpp
     ${MICRO_ROS_PICO_SDK_DIR}/pico_uart_transport.c
 )
 

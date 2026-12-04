@@ -8,10 +8,10 @@
 
 #define MAX_ACTUATORS 8
 
-static actuator_t *actuators[MAX_ACTUATORS];
+static c_actuator_t *actuators[MAX_ACTUATORS];
 static uint actuator_count = 0;
 
-static actuator_t *find_actuator_by_hall_pin(uint gpio)
+static c_actuator_t *find_actuator_by_hall_pin(uint gpio)
 {
     for (uint i = 0; i < actuator_count; ++i) {
         if (actuators[i]->hall_pin == gpio) {
@@ -28,7 +28,7 @@ static void actuator_hall_callback(uint gpio, uint32_t events)
         return;
     }
 
-    actuator_t *actuator = find_actuator_by_hall_pin(gpio);
+    c_actuator_t *actuator = find_actuator_by_hall_pin(gpio);
 
     if (actuator == NULL) {
         return;
@@ -42,7 +42,7 @@ static void actuator_hall_callback(uint gpio, uint32_t events)
 }
 
 bool actuator_init(
-    actuator_t *actuator,
+    c_actuator_t *actuator,
     uint pwm_pin,
     uint dir_pin,
     uint sleep_pin,
@@ -103,7 +103,7 @@ bool actuator_init(
     return true;
 }
 
-void actuator_hall_reset(actuator_t *actuator)
+void actuator_hall_reset(c_actuator_t *actuator)
 {
     if (actuator == NULL) {
         return;
@@ -114,7 +114,7 @@ void actuator_hall_reset(actuator_t *actuator)
     restore_interrupts(interrupts);
 }
 
-void actuator_extend(actuator_t *actuator)
+void actuator_extend(c_actuator_t *actuator)
 {
     if (actuator == NULL || !actuator->enabled) {
         return;
@@ -126,7 +126,7 @@ void actuator_extend(actuator_t *actuator)
     gpio_put(actuator->pwm_pin, 1);
 }
 
-void actuator_retract(actuator_t *actuator)
+void actuator_retract(c_actuator_t *actuator)
 {
     if (actuator == NULL || !actuator->enabled) {
         return;
@@ -138,7 +138,7 @@ void actuator_retract(actuator_t *actuator)
     gpio_put(actuator->pwm_pin, 1);
 }
 
-void actuator_stop(actuator_t *actuator)
+void actuator_stop(c_actuator_t *actuator)
 {
     if (actuator == NULL) {
         return;
@@ -148,7 +148,7 @@ void actuator_stop(actuator_t *actuator)
     actuator->current_direction = 0;
 }
 
-void actuator_enable(actuator_t *actuator, bool enable)
+void actuator_enable(c_actuator_t *actuator, bool enable)
 {
     if (actuator == NULL) {
         return;
@@ -162,7 +162,7 @@ void actuator_enable(actuator_t *actuator, bool enable)
     }
 }
 
-bool actuator_is_enabled(const actuator_t *actuator)
+bool actuator_is_enabled(const c_actuator_t *actuator)
 {
     if (actuator == NULL) {
         return false;
@@ -171,7 +171,7 @@ bool actuator_is_enabled(const actuator_t *actuator)
     return actuator->enabled;
 }
 
-bool actuator_fault_active(const actuator_t *actuator)
+bool actuator_fault_active(const c_actuator_t *actuator)
 {
     if (actuator == NULL) {
         return false;
@@ -180,7 +180,7 @@ bool actuator_fault_active(const actuator_t *actuator)
     return gpio_get(actuator->fault_pin) == 0;
 }
 
-int32_t actuator_get_hall_count(const actuator_t *actuator)
+int32_t actuator_get_hall_count(const c_actuator_t *actuator)
 {
     if (actuator == NULL) {
         return 0;
@@ -193,7 +193,7 @@ int32_t actuator_get_hall_count(const actuator_t *actuator)
     return count;
 }
 
-float actuator_get_position(const actuator_t *actuator)
+float actuator_get_position(const c_actuator_t *actuator)
 {
     if (actuator == NULL) {
         return 0.0f;
@@ -204,7 +204,7 @@ float actuator_get_position(const actuator_t *actuator)
     return (float)count / actuator->hall_counts_per_meter;
 }
 
-int8_t actuator_get_direction(const actuator_t *actuator)
+int8_t actuator_get_direction(const c_actuator_t *actuator)
 {
     if (actuator == NULL) {
         return 0;
