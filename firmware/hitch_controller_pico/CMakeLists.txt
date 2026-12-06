@@ -24,7 +24,7 @@ link_directories(
 
 add_executable(hitch_controller_pico
     src/main.cpp
-    src/actuator.cpp
+    src/actuator.c
     ${MICRO_ROS_PICO_SDK_DIR}/pico_uart_transport.c
 )
 

@@ -1,11 +1,16 @@
 #ifndef ACTUATOR_Hpp
 #define ACTUATOR_Hpp
 
+#include <stdint.h>
 #include <rcl/rcl.h>
 #include <rclc/executor.h>
 #include <rclc/rclc.h>
-#include <soil_sampler_interfaces/msg/actuator_command.h>
-#include <soil_sampler_interfaces/msg/actuator_state.h>
+#include <hitch_controller_interfaces/msg/hitch_target.h>
+#include <hitch_controller_interfaces/msg/hitch_state.h>
+#include "pico/stdlib.h"
+extern "C" {
+#include "pico_uart_transports.h"
+}
 
 #include "actuator.h"
 
@@ -26,41 +31,6 @@ public:
             _hall_pin
         );
 
-    }
-
-    bool initRos(rcl_node_t *node, const char *name) {
-        char topic[64];
-
-        snprintf(topic, sizeof(topic), "%s/state", name);
-        if (rclc_publisher_init_default(&state_publisher, node,
-                ROSIDL_GET_MSG_TYPE_SUPPORT(soil_sampler_interfaces, msg, ActuatorState),
-                topic) != RCL_RET_OK) {
-            return false;
-        }
-
-        snprintf(topic, sizeof(topic), "%s/command", name);
-        if (rclc_subscription_init_default(&command_subscription, node,
-                ROSIDL_GET_MSG_TYPE_SUPPORT(soil_sampler_interfaces, msg, ActuatorCommand),
-                topic) != RCL_RET_OK) {
-            return false;
-        }
-
-        return true;
-    }
-
-    bool addToExecutor(rclc_executor_t *executor) {
-        return rclc_executor_add_subscription_with_context(
-                   executor, &command_subscription, &command_message,
-                   &Actuator::commandCallback, this, ON_NEW_DATA) == RCL_RET_OK;
-    }
-    
-    bool publishState() {
-        state_message.current_direction = getDirection();
-        state_message.position = getPosition();
-        state_message.enabled = isEnabled();
-        state_message.fault = faultActive();
-
-        return rcl_publish(&state_publisher, &state_message, NULL) == RCL_RET_OK;
     }
 
     void hallReset() {
@@ -100,22 +70,23 @@ public:
         return actuator_get_direction(&_handle);
     }
 
+    void moveTo() {
+
+    }
+
 private:
     static void commandCallback(const void *msg, void *context) {
         Actuator *self = static_cast<Actuator *>(context);
-        const auto *command = static_cast<const soil_sampler_interfaces__msg__ActuatorCommand *>(msg);
+        const auto *command = static_cast<const hitch_controller_interfaces__msg__HitchTarget *>(msg);
 
         if (!self->_calibrationDone) {
             return;
         }
 
-        if (command->direction == 1) {
-            self->extend();
-        } else if (command->direction == -1) {
-            self->retract();
-        } else {
-            self->stop();
-        }
+        double x = command->x;
+        double y = command->y;
+
+        //Lav pos control
     }
 
     c_actuator_t _handle;
@@ -125,8 +96,8 @@ private:
     char _name[50] = "\0";
     rcl_publisher_t state_publisher;
     rcl_subscription_t command_subscription;
-    soil_sampler_interfaces__msg__ActuatorCommand command_message;
-    soil_sampler_interfaces__msg__ActuatorState state_message;
+    hitch_controller_interfaces__msg__HitchTarget target_message;
+    hitch_controller_interfaces__msg__HitchState state_message;
 
     bool _calibrationDone = false; //ROS comms is disabled until calibration is done
 };

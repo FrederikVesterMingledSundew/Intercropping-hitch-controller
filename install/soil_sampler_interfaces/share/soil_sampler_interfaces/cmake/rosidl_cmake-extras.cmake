@@ -1,4 +1,0 @@
-# generated from rosidl_cmake/cmake/rosidl_cmake-extras.cmake.in
-
-set(soil_sampler_interfaces_IDL_FILES "action/GoToRestDepth.idl;action/MeasureForceProfile.idl;action/MoveHorizontal.idl;action/RunExperiment.idl;action/TakeSoilSample.idl;msg/ActuatorCommand.idl;msg/ActuatorState.idl;msg/ExperimentSample.idl;msg/ForceProfileSample.idl;msg/Sen0658Data.idl;msg/SkippedLocation.idl;msg/SoilSample.idl;msg/Teros12Data.idl;srv/GetRestDepth.idl")
-set(soil_sampler_interfaces_INTERFACE_FILES "action/GoToRestDepth.action;action/MeasureForceProfile.action;action/MoveHorizontal.action;action/RunExperiment.action;action/TakeSoilSample.action;msg/ActuatorCommand.msg;msg/ActuatorState.msg;msg/ExperimentSample.msg;msg/ForceProfileSample.msg;msg/Sen0658Data.msg;msg/SkippedLocation.msg;msg/SoilSample.msg;msg/Teros12Data.msg;srv/GetRestDepth.srv")

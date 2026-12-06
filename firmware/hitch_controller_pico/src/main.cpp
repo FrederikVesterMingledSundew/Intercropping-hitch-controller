@@ -10,8 +10,8 @@
 #include <std_msgs/msg/float32.h>
 #include <std_msgs/msg/string.h>
 #include <rosidl_runtime_c/string_functions.h>
-#include <soil_sampler_interfaces/msg/actuator_command.h>
-#include <soil_sampler_interfaces/msg/actuator_state.h>
+#include <hitch_controller_interfaces/msg/hitch_target.h>
+#include <hitch_controller_interfaces/msg/hitch_state.h>
 #include "pico/stdlib.h"
 extern "C" {
 #include "pico_uart_transports.h"
@@ -64,6 +64,13 @@ static std_msgs__msg__Bool calibration_message;
 
 static rcl_timer_t actuator_position_timer;
 
+static rcl_publisher_t state_publisher;
+static rcl_subscription_t command_subscription;
+static hitch_controller_interfaces__msg__HitchTarget target_message;
+static hitch_controller_interfaces__msg__HitchState state_message;
+
+void loop();
+
 static void fatal_error(void) {
     
 #ifdef HORIZONTAL_ACTUATOR
@@ -91,7 +98,19 @@ static void publish_debug(const char *message) {
     if (ret != RCL_RET_OK) fatal_error();
 }
 
+static void actuator_position_timer_callback(rcl_timer_t *timer, int64_t last_call_time) {
+    (void)last_call_time;
 
+    if (timer == NULL) {
+        return;
+    }
+
+#ifdef HORIZONTAL_ACTUATOR
+    if(!horizontal_actuator.publishState()) { fatal_error(); }
+#endif
+
+    if(!vertical_actuator.publishState()) { fatal_error(); }
+}
 
 // Main
 
@@ -169,7 +188,13 @@ int main(void) {
     while (true) {
         ret = rclc_executor_spin_some(&executor, RCL_MS_TO_NS(10));
         if (ret != RCL_RET_OK) fatal_error();
+
+        loop();
     }
 
     return 0;
+}
+
+void loop() {
+
 }
