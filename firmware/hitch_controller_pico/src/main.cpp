@@ -43,7 +43,7 @@ extern "C" {
 #define VERTICAL_ACTUATOR_FAULT_PIN 12
 #define VERTICAL_ACTUATOR_HALL_PIN 11
 #define VERTICAL_ACTUATOR_CURRENT_SENSE_PIN 10
-Actuator vertical_actuator(VERTICAL_ACTUATOR_PWM_PIN, VERTICAL_ACTUATOR_DIR_PIN, VERTICAL_ACTUATOR_SLEEP_PIN, VERTICAL_ACTUATOR_FAULT_PIN, VERTICAL_ACTUATOR_HALL_PIN);
+Actuator vertical_actuator("Vertical", VERTICAL_ACTUATOR_PWM_PIN, VERTICAL_ACTUATOR_DIR_PIN, VERTICAL_ACTUATOR_SLEEP_PIN, VERTICAL_ACTUATOR_FAULT_PIN, VERTICAL_ACTUATOR_HALL_PIN, 0.0, 0.3);
 
 #define HORIZONTAL_ACTUATOR
 #define HORIZONTAL_ACTUATOR_DIR_PIN 16
@@ -53,21 +53,21 @@ Actuator vertical_actuator(VERTICAL_ACTUATOR_PWM_PIN, VERTICAL_ACTUATOR_DIR_PIN,
 #define HORIZONTAL_ACTUATOR_HALL_PIN 21
 #define HORIZONTAL_ACTUATOR_CURRENT_SENSE_PIN 20
 #ifdef HORIZONTAL_ACTUATOR
-Actuator horizontal_actuator(HORIZONTAL_ACTUATOR_PWM_PIN, HORIZONTAL_ACTUATOR_DIR_PIN, HORIZONTAL_ACTUATOR_SLEEP_PIN, HORIZONTAL_ACTUATOR_FAULT_PIN, HORIZONTAL_ACTUATOR_HALL_PIN);
+Actuator horizontal_actuator("Horizontal", HORIZONTAL_ACTUATOR_PWM_PIN, HORIZONTAL_ACTUATOR_DIR_PIN, HORIZONTAL_ACTUATOR_SLEEP_PIN, HORIZONTAL_ACTUATOR_FAULT_PIN, HORIZONTAL_ACTUATOR_HALL_PIN, 0.0, 0.3);
 #endif
 
 static std_msgs__msg__String debug_message;
 static rcl_publisher_t debug_publisher;
 
-static rcl_subscription_t calibration_subscription;
-static std_msgs__msg__Bool calibration_message;
-
-static rcl_timer_t actuator_position_timer;
-
+static rcl_timer_t state_timer;
 static rcl_publisher_t state_publisher;
-static rcl_subscription_t command_subscription;
-static hitch_controller_interfaces__msg__HitchTarget target_message;
 static hitch_controller_interfaces__msg__HitchState state_message;
+
+static rcl_subscription_t target_subscription;
+static hitch_controller_interfaces__msg__HitchTarget target_message;
+
+static rcl_subscription_t set_zero_subscription;
+static std_msgs__msg__Bool set_zero_message;
 
 void loop();
 
@@ -98,6 +98,14 @@ static void publish_debug(const char *message) {
     if (ret != RCL_RET_OK) fatal_error();
 }
 
+const bool isCalibrated() {
+    return vertical_actuator.isCalibrated()
+#ifdef HORIZONTAL_ACTUATOR
+    && horizontal_actuator.isCalibrated()
+#endif
+    ;
+}
+
 static void actuator_position_timer_callback(rcl_timer_t *timer, int64_t last_call_time) {
     (void)last_call_time;
 
@@ -105,11 +113,53 @@ static void actuator_position_timer_callback(rcl_timer_t *timer, int64_t last_ca
         return;
     }
 
-#ifdef HORIZONTAL_ACTUATOR
-    if(!horizontal_actuator.publishState()) { fatal_error(); }
-#endif
+    double y = vertical_actuator.getPosition();
 
-    if(!vertical_actuator.publishState()) { fatal_error(); }
+#ifdef HORIZONTAL_ACTUATOR
+    double x = horizontal_actuator.getPosition();
+#else
+    double x = 0;
+#endif
+    
+    state_message.x = x;
+    state_message.y = y;
+    state_message.calibrated = isCalibrated();
+    
+    if (rcl_publish(&state_publisher, &state_message, NULL) != RCL_RET_OK) fatal_error();
+}
+
+static void target_callback(const void *msg) {
+    auto *target = static_cast<const hitch_controller_interfaces__msg__HitchTarget *>(msg);
+
+    if (!isCalibrated()) {
+        publish_debug("[Warning]: Target ignored - not calibrated yet");
+        return;
+    }
+
+    
+#ifdef HORIZONTAL_ACTUATOR
+    if(!horizontal_actuator.moveTo(target->x)) {
+        publish_debug("[Warning]: horizontal_actuator was not able to move");
+    }
+#endif
+    if(!vertical_actuator.moveTo(target->y)) {
+        publish_debug("[Warning]: vertical_actuator was not able to move");
+    }
+}
+
+static void set_zero_callback(const void *msg) {
+    auto *command = static_cast<const std_msgs__msg__Bool *>(msg);
+
+    if (command->data) {
+#ifdef HORIZONTAL_ACTUATOR
+        if(!horizontal_actuator.setZero()) {
+            publish_debug("[Warning]: horizontal_actuator was not able to zero");
+        }
+#endif
+        if(!vertical_actuator.setZero()) {
+            publish_debug("[Warning]: vertical_actuator was not able to zero");
+        }
+    }
 }
 
 // Main
@@ -147,7 +197,7 @@ int main(void) {
     if (ret != RCL_RET_OK) fatal_error();
 
     rcl_node_t node;
-    ret = rclc_node_init_default(&node, "soil_sampler_pico", "soil_sampler", &support);
+    ret = rclc_node_init_default(&node, "hitch_controller_pico", "hitch_controller", &support);
     if (ret != RCL_RET_OK) fatal_error();
 
     if (!std_msgs__msg__String__init(&debug_message)) fatal_error();
@@ -155,33 +205,40 @@ int main(void) {
     ret = rclc_publisher_init_default(&debug_publisher, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String), "pico_debug");
     if (ret != RCL_RET_OK) fatal_error();
 
+    // Publisher (not a handle)
+    ret = rclc_publisher_init_default(&state_publisher, &node,
+            ROSIDL_GET_MSG_TYPE_SUPPORT(hitch_controller_interfaces, msg, HitchState), "state");
+    if (ret != RCL_RET_OK) fatal_error();
+
+    // Subscriptions
+    ret = rclc_subscription_init_default(&target_subscription, &node,
+            ROSIDL_GET_MSG_TYPE_SUPPORT(hitch_controller_interfaces, msg, HitchTarget), "target");
+    if (ret != RCL_RET_OK) fatal_error();
+
+    ret = rclc_subscription_init_default(&set_zero_subscription, &node,
+            ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Bool), "set_zero");
+    if (ret != RCL_RET_OK) fatal_error();
+
+    // Timer
+    ret = rclc_timer_init_default2(&state_timer, &support,
+            RCL_MS_TO_NS(ACTUATOR_POSITION_PUBLISH_PERIOD_MS), actuator_position_timer_callback, true);
+    if (ret != RCL_RET_OK) fatal_error();
+
+    // Executor: 1 timer + 2 subscriptions
     rclc_executor_t executor;
-
-#ifdef HORIZONTAL_ACTUATOR
-    uint8_t number_of_handles = 4;
-#else
-    uint8_t number_of_handles = 3;
-#endif
-
-    ret = rclc_executor_init(&executor, &support.context, number_of_handles, &allocator);
+    ret = rclc_executor_init(&executor, &support.context, 3, &allocator);
     if (ret != RCL_RET_OK) fatal_error();
 
-    ret = rclc_timer_init_default2(&actuator_position_timer, &support, RCL_MS_TO_NS(ACTUATOR_POSITION_PUBLISH_PERIOD_MS), actuator_position_timer_callback, true);
+    ret = rclc_executor_add_timer(&executor, &state_timer);
     if (ret != RCL_RET_OK) fatal_error();
 
-    ret = rclc_executor_add_timer(&executor, &actuator_position_timer);
+    ret = rclc_executor_add_subscription(&executor, &target_subscription, &target_message,
+            &target_callback, ON_NEW_DATA);
     if (ret != RCL_RET_OK) fatal_error();
 
-
-    if(!vertical_actuator.initRos(&node, "vertical_actuator")) { fatal_error(); }
-    if(!vertical_actuator.addToExecutor(&executor)) { fatal_error(); }
-    if(!vertical_actuator.publishState()) { fatal_error(); }
-
-#ifdef HORIZONTAL_ACTUATOR
-    if(!horizontal_actuator.initRos(&node, "vertical_actuator")) { fatal_error(); }
-    if(!horizontal_actuator.addToExecutor(&executor)) { fatal_error(); }
-    if(!horizontal_actuator.publishState()) { fatal_error(); }
-#endif
+    ret = rclc_executor_add_subscription(&executor, &set_zero_subscription, &set_zero_message,
+            &set_zero_callback, ON_NEW_DATA);
+    if (ret != RCL_RET_OK) fatal_error();
 
     publish_debug("Pico initialized and ready");
 
@@ -196,5 +253,8 @@ int main(void) {
 }
 
 void loop() {
-
+    vertical_actuator.update();
+#ifdef HORIZONTAL_ACTUATOR
+    horizontal_actuator.update();
+#endif
 }

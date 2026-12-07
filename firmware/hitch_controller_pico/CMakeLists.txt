@@ -36,6 +36,9 @@ target_include_directories(hitch_controller_pico PRIVATE
 
 target_link_libraries(hitch_controller_pico
     pico_stdlib
+    pico_flash
+    hardware_flash
+    hardware_exception
     ${MICRO_ROS_PICO_SDK_DIR}/libmicroros/libmicroros.a
     hardware_i2c
 )
