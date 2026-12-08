@@ -13,9 +13,13 @@ To compile custom libraries for the pico, you can add the path to the compile.sh
 ```
 
 ## ROS Packages
-You have to source your install folder which comes when you run ```colcon build```
+You have to source your install folder which comes when you run 
+```bash
+colcon build
+```
 
-either your put in into ~/.bashrc: ```bash
+either your put in into ~/.bashrc: 
+```bash
 source <Workspace folder>/Intercropping-hitch-controller/install/setup.bash
 ```
 remember to source .bashrc if you want to reuse the terminal
