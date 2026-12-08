@@ -13,12 +13,15 @@
 #include <hitch_controller_interfaces/msg/hitch_target.h>
 #include <hitch_controller_interfaces/msg/hitch_state.h>
 #include "pico/stdlib.h"
+#include "pico/time.h"
 extern "C" {
 #include "pico_uart_transports.h"
 }
 #include "actuator.hpp"
 
 #define LED_PIN 25
+
+#define SHOW_ERRORS_ON_DEBUG_TIMEOUT 5.0 //Every 5 seconds
 
 #define AGENT_PING_TIMEOUT_MS 1000
 #define AGENT_PING_ATTEMPTS 120
@@ -68,6 +71,8 @@ static hitch_controller_interfaces__msg__HitchTarget target_message;
 
 static rcl_subscription_t set_zero_subscription;
 static std_msgs__msg__Bool set_zero_message;
+
+uint64_t ErrorMsgTimeout;
 
 void loop();
 
@@ -124,6 +129,27 @@ static void actuator_position_timer_callback(rcl_timer_t *timer, int64_t last_ca
     state_message.x = x;
     state_message.y = y;
     state_message.calibrated = isCalibrated();
+
+    switch(vertical_actuator.getState()) {
+        case Actuator::ActuatorState::IDLE:     state_message.y_state = 1; break;
+        case Actuator::ActuatorState::RUNNING:  state_message.y_state = 2; break;
+        case Actuator::ActuatorState::SETTLING: state_message.y_state = 2; break;
+        case Actuator::ActuatorState::SET_ZERO: state_message.y_state = 3; break;
+        case Actuator::ActuatorState::ERROR:    state_message.y_state = 4; break;
+        default:                                state_message.y_state = 0; break;
+    }
+#ifdef HORIZONTAL_ACTUATOR
+    switch(horizontal_actuator.getState()) {
+        case Actuator::ActuatorState::IDLE:     state_message.x_state = 1; break;
+        case Actuator::ActuatorState::RUNNING:  state_message.x_state = 2; break;
+        case Actuator::ActuatorState::SETTLING: state_message.y_state = 2; break;
+        case Actuator::ActuatorState::SET_ZERO: state_message.x_state = 3; break;
+        case Actuator::ActuatorState::ERROR:    state_message.x_state = 4; break;
+        default:                                state_message.x_state = 0; break;
+    }
+#else
+    state_message.x_state = 4;
+#endif
     
     if (rcl_publish(&state_publisher, &state_message, NULL) != RCL_RET_OK) fatal_error();
 }
@@ -162,6 +188,40 @@ static void set_zero_callback(const void *msg) {
     }
 }
 
+void onEvent(const char* actuatorName, const Actuator::ActuatorState newState) {
+    char debugMsg[256], stateName[50];
+    switch (newState)
+    {
+    case Actuator::ActuatorState::CALIBRATION_START:
+    case Actuator::ActuatorState::CALIBRATION_FIND_END:
+    case Actuator::ActuatorState::CALIBRATION_EXTEND_TO_ZERO:
+        strcpy(stateName, "CALIBRATION");
+        break;
+    
+    case Actuator::ActuatorState::SET_ZERO:
+        strcpy(stateName, "SET_ZERO");
+        break;
+    
+    case Actuator::ActuatorState::IDLE:
+        strcpy(stateName, "IDLE");
+        break;
+
+    case Actuator::ActuatorState::RUNNING:
+        strcpy(stateName, "RUNNING");
+        break;
+
+    case Actuator::ActuatorState::ERROR:
+        strcpy(stateName, "ERROR");
+        break;
+
+    default:
+        strcpy(stateName, "UNDEFINED");
+        break;
+    }
+    snprintf(debugMsg, sizeof(debugMsg), "[%s info]: changed state to %s", actuatorName, stateName);
+    publish_debug(debugMsg);
+}
+
 // Main
 
 int main(void) {
@@ -184,8 +244,10 @@ int main(void) {
 
 #ifdef HORIZONTAL_ACTUATOR
     horizontal_actuator.stop();
+    horizontal_actuator.onStateChange = onEvent;
 #endif
     vertical_actuator.stop();
+    vertical_actuator.onStateChange = onEvent;
 
     rcl_ret_t ret = rmw_uros_ping_agent(AGENT_PING_TIMEOUT_MS, AGENT_PING_ATTEMPTS);
     if (ret != RCL_RET_OK) fatal_error();
@@ -253,8 +315,23 @@ int main(void) {
 }
 
 void loop() {
-    vertical_actuator.update();
+    vertical_actuator.update();    
 #ifdef HORIZONTAL_ACTUATOR
     horizontal_actuator.update();
 #endif
+
+    if((time_us_64() - ErrorMsgTimeout) / 1e6 > SHOW_ERRORS_ON_DEBUG_TIMEOUT) {
+        ErrorMsgTimeout = time_us_64();
+        if(vertical_actuator.hasError()) {
+            publish_debug(vertical_actuator.getErrorMessage());
+        }
+#ifdef HORIZONTAL_ACTUATOR
+        if(horizontal_actuator.hasError()) {
+            publish_debug(horizontal_actuator.getErrorMessage());
+        }
+#endif
+        
+    }
+    
+    
 }

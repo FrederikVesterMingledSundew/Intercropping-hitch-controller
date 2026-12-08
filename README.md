@@ -39,14 +39,33 @@ or
 sudo picotool reboot -f -u ; sleep 2 && sudo picotool load -v build_pico/*.uf2 && sudo picotool reboot && sleep 2
 ```
 
-## Debug information
+## Run agent
+To run the microros, you have to have an agent running actively, because the pico cannot run ROS2 itself.
 ```bash
 docker run -it --rm -v /dev:/dev --privileged --net=host \
   microros/micro-ros-agent:jazzy serial --dev /dev/ttyACM0 -b 115200
 ```
 
-## Moving actuator
-dir is either -1, 0 or 1. It can only run at full speed.
+## Testing
+### Debug
+You can see debug on 
 ```bash
-ros2 topic pub --once /soil_sampler/vertical_actuator/command soil_sampler_interfaces/msg/ActuatorCommand "{direction: $dir}"
+ros2 topic echo /hitch_controller/pico_debug
+```
+
+### Moving actuators
+x float
+y float
+```bash
+ros2 topic pub --once /hitch_controller/target hitch_controller_interfaces/msg/HitchTarget "{x: $x, y: $y}"
+```
+
+### Watching info
+```bash
+ros2 topic echo /hitch_controller/state
+```
+
+### Setting zero
+```bash
+ros2 topic pub --once /hitch_controller/set_zero std_msgs/msg/Bool "{data: true}"
 ```

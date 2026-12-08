@@ -16,6 +16,8 @@
 #define ACCEPTED_MIN_LENGTH_DIFF 0.001 //accept 1mm from target
 #define MAX_TIME_RETRACTING 38 //300mm / 8mm i sekundet = 37.5 sekund
 #define HALL_COUNT_MAX_TIMEOUT 0.5
+#define SETTLING_TIMEOUT 0.5 //Seconds - set zero timeout
+#define REVERSE_TIMEOUT 0.1 //Seconds before janking the motor the other way. To stop faulty drive activation
 
 class Actuator {
 public:
@@ -32,8 +34,8 @@ public:
             _fault_pin,
             _hall_pin
         );
-        actuator_stop(&_handle);
-        actuator_enable(&_handle, false);
+        stop();
+        enable(false);
         return value;
     }
 
@@ -81,14 +83,38 @@ public:
         return now_us / 1e6;
     }
 
+    bool hasError() const { return _StateActuator == ActuatorState::ERROR; }
+    const char* getErrorMessage() const { return _errorMessage; }
+    void setError(const char* text) {
+        snprintf(_errorMessage, sizeof(_errorMessage), "[ERROR %s]: %s", _name, text);
+        _StateActuator = ActuatorState::ERROR;
+    }
+
     const bool moveTo(float pos) {
-        if(!isCalibrated()) {
+        if(!isCalibrated() || !( _StateActuator == ActuatorState::IDLE || _StateActuator == ActuatorState::RUNNING )) {
             return false;
         }
 
         float machinePos = pos + _axisZero;
         if(machinePos < _negativeLimit || machinePos > _positiveLimit) {
             return false;
+        }
+
+        //stop actuator first before moving the other way
+        float actuPos = getPosition();
+        if(fabsf(actuPos - pos) > ACCEPTED_MIN_LENGTH_DIFF) {
+            if(actuPos > pos && _movingState == StateMoving::EXTENDING) {
+                stop();
+                _movingState = StateMoving::IDLE;
+                _StateActuator = ActuatorState::SETTLING;
+                _settlingTimeout = time_us_64();
+            }
+            if(actuPos < pos && _movingState == StateMoving::RETRACTING) {
+                stop();
+                _movingState = StateMoving::IDLE;
+                _StateActuator = ActuatorState::SETTLING;
+                _settlingTimeout = time_us_64();
+            }
         }
 
         _targetPos = pos;
@@ -102,8 +128,9 @@ public:
 
         actuator_stop(&_handle);
 
-        _axisZero = getActuatorPosition();
-        _targetPos = 0.0f;
+        _StateActuator = ActuatorState::SET_ZERO;
+        _settlingTimeout = time_us_64();
+        _lastHallCount = getHallCount();
 
         return true;
     }
@@ -113,48 +140,106 @@ public:
     }
 
     void update() {
-        if(!_calibrationDone) {
-            if(!_calibrationStarted) {
+        if(_lastState != _StateActuator) {
+            onStateChange(_name, _StateActuator);
+            _lastState = _StateActuator;
+        }
+        if (_StateActuator != ActuatorState::ERROR && faultActive()) {
+            setError("Fault detected on drive");
+        }
+        switch(_StateActuator) {
+            case ActuatorState::CALIBRATION_START: {
+                enable(true);
                 _calibrationStartTime = time_us_64();
                 
                 _lastHallCount = getHallCount();
                 _lastHallCountTime = _calibrationStartTime;
                 
-                _calibrationStarted = true;
+                _StateActuator = ActuatorState::CALIBRATION_FIND_END;
 
                 retract();
+                break;
             }
-            else if(((time_us_64() - _calibrationStartTime) / 1e6) > MAX_TIME_RETRACTING){
-                stop();
-                hallReset();
-                _calibrationDone = true;
-                return;
+            case ActuatorState::CALIBRATION_FIND_END: {
+                if(((time_us_64() - _calibrationStartTime) / 1e6) > MAX_TIME_RETRACTING){
+                    stop();
+                    _calibrationDone = false;
+                    setError("[ERROR]: Calibration timeout");
+                    break;
+                }
+                else {
+                    int32_t hallCount = getHallCount();
+                    if(_lastHallCount != hallCount) {
+                        _lastHallCount = hallCount;
+                        _lastHallCountTime = time_us_64();
+                    }
+                    else if(((time_us_64() - _lastHallCountTime) / 1e6) >  HALL_COUNT_MAX_TIMEOUT) {
+                        stop();
+                        hallReset();
+                        _calibrationDone = true;
+                        _StateActuator = ActuatorState::CALIBRATION_EXTEND_TO_ZERO;
+                    }
+
+                }
+                break;
+            }
+            case ActuatorState::CALIBRATION_EXTEND_TO_ZERO: {
+                loadZero();
+                _targetPos = 0.0;
+                _StateActuator = ActuatorState::RUNNING;
+                break;
+            }
+            case ActuatorState::SET_ZERO: {
+                int32_t hallCount = getHallCount();
+                if (hallCount != _lastHallCount) {
+                    _lastHallCount = hallCount;
+                    _settlingTimeout = time_us_64();
+                }
+                else if (((time_us_64() - _settlingTimeout) / 1e6) > SETTLING_TIMEOUT) {
+                    _axisZero = getActuatorPosition();
+                    _targetPos = 0.0f;
+                    _StateActuator = ActuatorState::IDLE;
+                    saveZero();
+                }
+                break;
+            }
+            case ActuatorState::SETTLING: {
+                _movingState = StateMoving::IDLE;
+                if (((time_us_64() - _settlingTimeout) / 1e6) > REVERSE_TIMEOUT) {
+                    _StateActuator = ActuatorState::RUNNING;
+                }
+                break;
+            }
+            case ActuatorState::RUNNING: { enable(true); } [[fallthrough]];//No break on purpose
+            case ActuatorState::IDLE: {
+                float actuPos = getPosition();
+                if(fabsf(actuPos - _targetPos) > ACCEPTED_MIN_LENGTH_DIFF) { //Move actuator
+                    if(actuPos > _targetPos) {
+                        retract();
+                        _movingState = StateMoving::RETRACTING;
+                    }
+                    if(actuPos < _targetPos) {
+                        extend();
+                        _movingState = StateMoving::EXTENDING;
+                    }
+                    _StateActuator = ActuatorState::RUNNING;
+                }
+                else {
+                    stop();
+                    _StateActuator = ActuatorState::IDLE;
+                    _movingState = StateMoving::IDLE;
+                }
+                break;
             }
 
-            int32_t hallCount = getHallCount();
-            if(_lastHallCount != hallCount) {
-                _lastHallCount = hallCount;
-                _lastHallCountTime = time_us_64();
-            }
-            else if(((time_us_64() - _lastHallCountTime) / 1e6) >  HALL_COUNT_MAX_TIMEOUT) {
+            case ActuatorState::ERROR:
+            default: {
                 stop();
-                hallReset();
-                _calibrationDone = true;
-                return; 
+                enable(false);
+                _calibrationDone = false;
+                break;
             }
-            return; //If calibration, do not run position control      
-        }
-        float actuPos = getPosition();
-        if(fabsf(actuPos - _targetPos) > ACCEPTED_MIN_LENGTH_DIFF) { //Move actuator
-            if(actuPos > _targetPos) {
-                retract();
-            }
-            if(actuPos < _targetPos) {
-                extend();
-            }
-        }
-        else {
-            stop();
+                
         }
     }
 
@@ -186,6 +271,10 @@ public:
         return true;
     }
 
+    enum class ActuatorState { CALIBRATION_START = 0, CALIBRATION_FIND_END, CALIBRATION_EXTEND_TO_ZERO, ERROR, SET_ZERO, SETTLING, RUNNING, IDLE };
+    ActuatorState getState() { return _StateActuator; };
+
+    void (*onStateChange)(const char* name, const ActuatorState newState) = nullptr;
 private:
 
     bool readStoredZero(float &out) const {
@@ -207,11 +296,17 @@ private:
     float _targetPos = 0;
     float _axisZero = 0;
 
+    ActuatorState _StateActuator = ActuatorState::CALIBRATION_START;
+    ActuatorState _lastState = _StateActuator;
+
+    enum class StateMoving { EXTENDING, RETRACTING, IDLE } _movingState = StateMoving::IDLE;
+    char _errorMessage[128] {};
+
     bool _calibrationDone = false; //ROS comms is disabled until calibration is done
-    bool _calibrationStarted = false;
     uint64_t _calibrationStartTime;
     uint64_t _lastHallCountTime;
     int32_t _lastHallCount;
+    uint64_t _settlingTimeout;
 
     static inline uint8_t _instanceCount = 0;
     uint8_t _slot;
@@ -220,5 +315,4 @@ private:
     static constexpr int MAX_FLASH_SLOTS = FLASH_PAGE_SIZE / sizeof(float);
 };
 
-//Actuator::_instanceCount = 0;
 #endif
